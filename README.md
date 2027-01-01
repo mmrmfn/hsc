@@ -3,9 +3,16 @@
 [![test](https://github.com/mmrmfn/hsc/actions/workflows/test.yml/badge.svg)](https://github.com/mmrmfn/hsc/actions/workflows/test.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**A compressor where seven models guess every byte, and only the winner gets written.**
+**An archiver where seven models guess every byte, and only the winner gets written.**
 
-HSC is built for sensor data: lidar scans, IMU logs, anything made of
+HSC packs files and folders into `.hsc` archives. Every file's SHA-256 is
+stored and checked, password protection is optional (AES-256), and an
+Ark-style viewer lets you browse, preview and extract without unpacking
+everything.
+
+![The HSC viewer: folder tree on the left, file preview with its SHA-256 on the right](docs/viewer.png)
+
+HSC's compression is built for sensor data: lidar scans, IMU logs, anything made of
 fixed-size records. Each model tries to predict the next byte. If one is
 right, HSC writes down *which model won*, which usually costs 1–2 bits instead
 of 8. If none is right, it writes how far off the best guess was. For noisy
@@ -13,9 +20,10 @@ sensor readings that number is small, so it's cheap too.
 
 ```
 $ hsc c scan.bin
-HSC 2.0: scan.bin -> scan.bin.hsc  (2,144,000 -> 608,394 bytes, 28.4% of original)
-  record stride: 268 bytes
-  winners: RLE 5%, RECORD 56%, RECORD-TREND 3%, MATCH 4%, ORDER-2 1%, none (escape) 31%
+HSC 2.1: scan.bin -> scan.bin.hsc  (174,000 -> 34,333 bytes, 19.7% of original)
+  record stride: 58 bytes
+  winners: RLE 0%, RECORD 68%, RECORD-TREND 4%, BYTE-TREND 0%, MATCH 2%, ORDER-2 1%, ORDER-1 0%, none (escape) 23%
+  sha256: efc8d986879defdf87ecf60b9564cc8b91dd27c2af253cdc7f9e1b9691fb197e
 ```
 
 ## Results
@@ -30,7 +38,8 @@ HSC 2.0: scan.bin -> scan.bin.hsc  (2,144,000 -> 608,394 bytes, 28.4% of origina
 \*Synthetic Ouster-style lidar records with realistic sensor noise. I'm still
 collecting real-world benchmarks.
 
-HSC beats gzip, bzip2 and xz on record-structured data. It loses on plain
+HSC 2.1 uses the same compression engine; each archive adds about 200 bytes
+for its file list. HSC beats gzip, bzip2 and xz on record-structured data. It loses on plain
 text, because general-purpose compressors are better at long repeated
 phrases.
 
@@ -57,8 +66,8 @@ For every byte, seven models each make a guess:
   record gets its own statistics.
 - **Files are streamed,** so memory stays around 10 MB no matter how big
   the file is.
-- **Data that won't compress** (video, zip, encrypted) is stored raw, with
-  14 bytes of overhead.
+- **Data that won't compress** (video, zip, encrypted) is stored raw, with no
+  compression overhead.
 
 Want to watch it think? `--trace` logs the winner and every guess for each byte:
 
@@ -83,37 +92,87 @@ Download the latest release for your OS:
 All of them need **Python 3.8+**. Older versions and release notes are on the
 [Releases page](https://github.com/mmrmfn/hsc/releases).
 
-- **Windows:** installs for your user only, no admin needed. It adds
-  right-click **Compress with HSC** / **Extract with HSC**, and
-  `uninstall.cmd` removes it.
+- **Windows:** installs for your user only, no admin needed. Double-clicking
+  a `.hsc` file opens the viewer. Right-clicking gives **Compress with HSC**
+  (files and folders) and **Extract here (HSC)**. It also installs the
+  `cryptography` package for passwords. `uninstall.cmd` removes it all.
 - **macOS / Linux:** `PREFIX=$HOME/.local sh install.sh` installs just for
-  you, without sudo. `sh install.sh --uninstall` removes it. On Linux, it
-  also teaches `file` to recognize `.hsc` files.
+  you, without sudo. `sh install.sh --uninstall` removes it. On Linux it also
+  registers `.hsc` with your desktop (KDE, GNOME…), so double-clicking opens
+  the viewer, and it teaches `file` to recognize `.hsc` files.
+- **Optional extras:** passwords need the `cryptography` package
+  (`python -m pip install cryptography`, or `sudo apt install python3-cryptography`).
+  The viewer needs tkinter, which is included with Python from python.org
+  (Linux: `sudo apt install python3-tk`).
 
 ## Usage
 
 ```
-hsc c <file> [output]       compress     (default: <file>.hsc)
-hsc d <file.hsc> [output]   decompress   (default: name without .hsc)
-hsc c <file> --trace [N]    also write <file>.trace.txt (first N bytes)
-hsc --help
+hsc c <files/folders...> [-o out.hsc]    compress into one archive
+hsc d <archive.hsc> [output]             extract everything (next to the archive)
+hsc x <archive.hsc> [paths...] [-o dir]  extract some files or folders
+hsc l <archive.hsc> [--sha256]           list the contents as a tree
+hsc t <archive.hsc>                      test: check every file's SHA-256
+hsc view [archive.hsc]                   open the viewer window
 ```
 
-## File format (v2.0)
+```
+$ hsc c bluebird-drive/ -p -o bluebird-secret.hsc     # -p asks for a password
+$ hsc l bluebird-secret.hsc
+Password:
+bluebird-secret.hsc  (HSC 2.1 archive, encrypted)
+          Size        Packed  Ratio  Modified          Name
+                                                       └── bluebird-drive/
+                                                           ├── camera/
+         1,100           988    90%  2026-12-31 20:18      │   └── front-0001.png
+                                                           ├── lidar/
+       174,000        34,157    20%  2026-12-31 20:18      │   ├── scan-0001.bin
+       174,000        34,157    20%  2026-12-31 20:18      │   └── scan-0002.bin
+                                                           └── notes/
+           344           316    92%  2026-12-31 20:18          └── route.txt
+  4 files, 4 folders: 341.3 KB -> 68.4 KB (20%)
+$ hsc x bluebird-secret.hsc bluebird-drive/notes/route.txt
+```
+
+- **SHA-256:** every file's checksum is stored. Extracting verifies it and
+  never leaves a bad file behind. `hsc t` tests a whole archive, and
+  `hsc l --sha256` prints checksums in `sha256sum` format.
+- **Passwords:** `-p` asks for one; `HSC_PASSWORD` works for scripts. Files
+  *and* the file list are encrypted with AES-256-GCM, using a key derived from
+  your password with scrypt. Without the password nobody can see the file
+  names, and any tampering is detected. **A forgotten password can't be
+  recovered.**
+- **Safe extraction:** paths that try to escape the target folder (`../`) are
+  refused, and existing files aren't overwritten unless you add `-f`.
+- **Old files:** HSC 2.1 still opens single-file HSC 2.0 and 1.0 `.hsc` files.
+- `--trace [N]` (when compressing or extracting a single file) logs which
+  model won each byte.
+
+## File format (v2.1)
 
 | Bytes | Field |
 |---|---|
 | 3 | magic `HSC` |
-| 1 | version `0x20` (high nibble = major, low = minor) |
-| 2 | record stride, big-endian (`0` = stored raw) |
-| 8 | original length, big-endian |
-| … | range-coded stream |
+| 1 | version `0x21` (high nibble = major, low = minor) |
+| 1 | flags: bit 0 = password-protected |
+| 19 | scrypt salt (16) + N/r/p settings (only if password-protected) |
+| … | one blob per file: `[stride:2][range-coded data]`, or raw bytes if compressing didn't help |
+| … | file list: zlib-compressed JSON with each path, size, time, SHA-256 and offset |
+| 20 | footer: file-list offset (8), length (8), `HSCT` |
 
-HSC 2.0 also reads HSC 1.0 files (Huffman only, version byte `0x10`).
+Each file is compressed on its own, so the viewer can preview or extract one
+file without decoding the rest. With a password, every blob (including the
+file list) is AES-256-GCM in 64 KB chunks, each authenticated, with the final
+chunk marked so a cut-off blob can't pass as complete.
+
+HSC 2.1 also reads HSC 2.0 (`0x20`, one file) and HSC 1.0 (`0x10`, Huffman)
+files.
 
 ## Roadmap
 
+- [x] Archives with folders, SHA-256 checksums, passwords and a viewer (2.1)
 - [ ] Multi-byte match model (big win on text and game saves)
+- [ ] Create and add to archives from the viewer
 - [ ] Benchmarks on real lidar, IMU and camera data
 - [ ] C or Rust port (Python runs at about 200 KB/s)
 - [ ] Standalone builds that don't need Python
@@ -123,7 +182,8 @@ HSC 2.0 also reads HSC 1.0 files (Huffman only, version byte `0x10`).
 ```
 python -m unittest discover -v tests
 ```
-CI runs the tests and all the installers on Windows, macOS and Linux.
+CI runs the tests, opens the viewer window, and runs all the installers on
+Windows, macOS and Linux.
 
 ## Making a release
 

@@ -31,6 +31,7 @@ printf '%s\r\n' \
   "Needs Python 3.8+  (winget install Python.Python.3.13)" \
   "" \
   "Install:    double-click install.cmd, then open a NEW terminal and run: hsc --version" \
+  "Use:        double-click any .hsc file to browse it, or run: hsc --help" \
   "Uninstall:  double-click uninstall.cmd" \
   "" \
   "https://github.com/mmrmfn/hsc" > "$W/README.txt"
@@ -46,7 +47,7 @@ for os in macos linux; do
   printf '%s\n' \
     "HSC $VER for $os" \
     "" \
-    "Needs Python 3.8+" \
+    "Needs Python 3.8+. Optional: tkinter (viewer), cryptography (passwords)" \
     "" \
     "Install:    sh install.sh                       (system-wide, asks for sudo)" \
     "            PREFIX=\$HOME/.local sh install.sh   (just you, no sudo)" \

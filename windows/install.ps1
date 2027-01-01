@@ -1,4 +1,4 @@
-# HSC 2.0 installer for Windows
+# HSC installer for Windows
 # Installs for the current user only - no admin needed.
 #   install.cmd            -> install
 #   uninstall.cmd          -> uninstall
@@ -40,6 +40,7 @@ if ($Uninstall) {
     Remove-RegTree "$Classes\.hsc"
     Remove-RegTree "$Classes\HSC.File"
     Remove-RegTree "$Classes\*\shell\HSC.Compress"
+    Remove-RegTree "$Classes\Directory\shell\HSC.Compress"
     # Delete files last: if this was launched from the installed uninstall.cmd,
     # Windows may keep that one file busy - that's fine, everything else goes.
     if (Test-Path $Dest) {
@@ -61,20 +62,29 @@ function Test-Python($exe, [string[]]$pre) {
     } catch { return $false }
 }
 
-$runner = $null
+$runner = $null      # command line for the console 'hsc' command
+$gui = $null         # same, but windowless (pyw/pythonw) for the viewer
+$pyExe = $null; $pyPre = @()
 $py = Get-Command py -ErrorAction SilentlyContinue
 if ($py -and (Test-Python $py.Source @('-3'))) {
     $runner = "`"$($py.Source)`" -3"
+    $pyExe = $py.Source; $pyPre = @('-3')
+    $pyw = Get-Command pyw -ErrorAction SilentlyContinue
+    if ($pyw) { $gui = "`"$($pyw.Source)`" -3" }
 } else {
     foreach ($name in 'python', 'python3') {
         $c = Get-Command $name -ErrorAction SilentlyContinue
         if ($c -and (Test-Python $c.Source @())) {
-            $exe = & $c.Source -c 'import sys; print(sys.executable)'
-            $runner = "`"$("$exe".Trim())`""
+            $exe = "$(& $c.Source -c 'import sys; print(sys.executable)')".Trim()
+            $runner = "`"$exe`""
+            $pyExe = $exe
+            $w = Join-Path (Split-Path -Parent $exe) 'pythonw.exe'
+            if (Test-Path $w) { $gui = "`"$w`"" }
             break
         }
     }
 }
+if ($runner -and -not $gui) { $gui = $runner }
 if (-not $runner) {
     Write-Host ''
     Write-Host 'Python 3.8 or newer was not found.' -ForegroundColor Red
@@ -82,6 +92,29 @@ if (-not $runner) {
     Write-Host 'or from python.org (tick "Add python.exe to PATH"), then run this again.'
     exit 1
 }
+
+# ---------------------------------------------------------------- optional extras
+# Passwords need the 'cryptography' package; the viewer needs tkinter.
+# Neither is required for plain compressing/extracting, so problems only warn.
+# (PowerShell 5.1 treats ANY stderr output as fatal under 'Stop', so relax it here.)
+$ErrorActionPreference = 'Continue'
+function Test-Import($mod) {
+    & $pyExe @pyPre -c "import $mod" 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+if (-not (Test-Import 'cryptography')) {
+    Write-Host 'Installing the cryptography package (for password-protected archives)...'
+    & $pyExe @pyPre -m pip install --user --quiet --disable-pip-version-check cryptography 2>&1 | Out-Null
+    if (-not (Test-Import 'cryptography')) {
+        Write-Host '  Could not install it - passwords won''t work until you run:' -ForegroundColor Yellow
+        Write-Host '  py -m pip install cryptography' -ForegroundColor Yellow
+    }
+}
+if (-not (Test-Import 'tkinter')) {
+    Write-Host '  Note: this Python has no tkinter, so the viewer window won''t open.' -ForegroundColor Yellow
+    Write-Host '  Reinstall Python from python.org (tkinter is included by default).' -ForegroundColor Yellow
+}
+$ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- install files
 Write-Host "Installing HSC to $Dest"
@@ -114,18 +147,24 @@ if (-not $already) {
 
 # ---------------------------------------------------------------- file type + right-click
 $hscCmd = Join-Path $Dest 'hsc.cmd'
+$hscPy  = Join-Path $Dest 'hsc.py'
 Set-RegDefault "$Classes\.hsc" 'HSC.File'
-Set-RegDefault "$Classes\HSC.File" 'HSC Compressed File'
-Set-RegDefault "$Classes\HSC.File\shell" 'extract'            # double-click = extract
-Set-RegDefault "$Classes\HSC.File\shell\extract" 'Extract with HSC'
+Set-RegDefault "$Classes\HSC.File" 'HSC Archive'
+Set-RegDefault "$Classes\HSC.File\shell" 'open'               # double-click = open the viewer
+Set-RegDefault "$Classes\HSC.File\shell\open" 'Open with HSC'
+Set-RegDefault "$Classes\HSC.File\shell\open\command" "$gui `"$hscPy`" view `"%1`""
+Set-RegDefault "$Classes\HSC.File\shell\extract" 'Extract here (HSC)'
 Set-RegDefault "$Classes\HSC.File\shell\extract\command" "cmd.exe /c `"`"$hscCmd`" d `"%1`" & pause`""
 Set-RegDefault "$Classes\*\shell\HSC.Compress" 'Compress with HSC'
 Set-RegDefault "$Classes\*\shell\HSC.Compress\command" "cmd.exe /c `"`"$hscCmd`" c `"%1`" & pause`""
+Set-RegDefault "$Classes\Directory\shell\HSC.Compress" 'Compress with HSC'
+Set-RegDefault "$Classes\Directory\shell\HSC.Compress\command" "cmd.exe /c `"`"$hscCmd`" c `"%1`" & pause`""
 
 Write-Host ''
 Write-Host 'HSC installed!' -ForegroundColor Green
 Write-Host '  - Open a NEW terminal and run:  hsc --help'
-Write-Host '  - Right-click any file -> "Compress with HSC"'
+Write-Host '  - Double-click a .hsc file to browse it in the viewer'
+Write-Host '  - Right-click any file or folder -> "Compress with HSC"'
 Write-Host '    (Windows 11: it''s under "Show more options")'
-Write-Host '  - Double-click (or right-click) a .hsc file -> "Extract with HSC"'
+Write-Host '  - Right-click a .hsc file -> "Extract here (HSC)"'
 Write-Host "  - To uninstall: run uninstall.cmd (also copied to $Dest)"

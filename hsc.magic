@@ -11,3 +11,5 @@
 >>4	ubeshort	0		\b, stored raw
 >>4	ubeshort	>0		\b, record stride %u bytes
 >>6	ubequad		x		\b, original size %llu bytes
+>3	byte		0x21		\b, version 2.1 archive
+>>4	byte		&0x01		\b, password-protected (AES-256)

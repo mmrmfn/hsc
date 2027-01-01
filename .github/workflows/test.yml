@@ -18,8 +18,24 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Round-trip tests
+      - name: Install cryptography (for password tests)
+        run: python -m pip install --quiet cryptography
+
+      - name: Tests
         run: python -m unittest discover -v tests
+
+      - name: Viewer window opens and previews (selftest)
+        shell: bash
+        env:
+          HSC_SELFTEST_MS: "5000"
+        run: |
+          python hsc.py c tests -o demo.hsc
+          if [ "$RUNNER_OS" = Linux ]; then
+            command -v xvfb-run >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
+            xvfb-run -a python hsc.py view demo.hsc --selftest
+          else
+            python hsc.py view demo.hsc --selftest
+          fi
 
       - name: Installer (Linux / macOS)
         if: runner.os != 'Windows'
@@ -28,6 +44,8 @@ jobs:
           hsc --version
           printf 'hello hsc hello hsc hello hsc' > t.txt
           hsc c t.txt && hsc d t.txt.hsc back.txt && cmp t.txt back.txt
+          hsc c tests --password=ci -o tests.hsc && hsc t tests.hsc --password=ci
+          grep -q 'hsc view' /usr/local/share/applications/hsc.desktop 2>/dev/null || [ "$RUNNER_OS" != Linux ]
           sh install.sh --uninstall
           test ! -e /usr/local/bin/hsc   # check the file, not bash's cached path
 
@@ -43,6 +61,11 @@ jobs:
           & $hsc c t.txt; & $hsc d t.txt.hsc back.txt
           if ((Get-FileHash t.txt).Hash -ne (Get-FileHash back.txt).Hash) { exit 1 }
           if (-not (Test-Path 'Registry::HKEY_CURRENT_USER\Software\Classes\.hsc')) { exit 1 }
+          & $hsc c tests --password=ci -o tests.hsc; & $hsc t tests.hsc --password=ci
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $open = (Get-ItemProperty 'Registry::HKEY_CURRENT_USER\Software\Classes\HSC.File\shell\open\command').'(default)'
+          Write-Host "double-click runs: $open"
+          if ($open -notmatch ' view ') { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File windows\install.ps1 -Uninstall
           if (Test-Path $hsc) { exit 1 }
           if (Test-Path 'Registry::HKEY_CURRENT_USER\Software\Classes\.hsc') { exit 1 }
